@@ -21,20 +21,15 @@ type targetUsecase struct {
 	repo TargetRepository
 }
 
+func NewTargetUsecase(repo TargetRepository) TargetUsecase {
+	return &targetUsecase{repo: repo}
+}
+
+// GetByID: владение теперь проверяет сам repository на уровне SQL (WHERE user_id = ...).
+// Дополнительная проверка в Go здесь не нужна — если бы target принадлежал
+// другому юзеру, repo.GetByID сам вернул бы ErrTargetNotFound, до попадания сюда.
 func (u *targetUsecase) GetByID(ctx context.Context, userID uuid.UUID, targetID int64) (domain.Target, error) {
-	target, err := u.repo.GetByID(ctx, targetID)
-	if err != nil {
-		return domain.Target{}, err
-	}
-
-	// Бизнес-правило владения: пользователь не может получить чужую цель
-	// мониторинга по ID. Это не забота репозитория (он просто читает по id) —
-	// это забота usecase, потому что здесь мы знаем "кто спрашивает".
-	if target.UserID != userID {
-		return domain.Target{}, domain.ErrTargetNotFound
-	}
-
-	return target, nil
+	return u.repo.GetByID(ctx, targetID, userID)
 }
 
 func (u *targetUsecase) List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error) {
@@ -46,35 +41,27 @@ func (u *targetUsecase) Update(ctx context.Context, userID uuid.UUID, targetID i
 		return domain.Target{}, domain.ErrInvalidInterval
 	}
 
-	existing, err := u.repo.GetByID(ctx, targetID)
+	// GetByID здесь нужен не для проверки владения (это теперь делает SQL),
+	// а чтобы получить текущие значения полей, которые Update не трогает явно
+	// (например, если позже добавишь IsActive — не хочешь его затереть).
+	existing, err := u.repo.GetByID(ctx, targetID, userID)
 	if err != nil {
 		return domain.Target{}, err
-	}
-	if existing.UserID != userID {
-		return domain.Target{}, domain.ErrTargetNotFound
 	}
 
 	existing.URL = url
 	existing.KeywordToFind = keyword
 	existing.CheckInterval = domain.CheckInterval(intervalMinutes)
 
-	return u.repo.Update(ctx, existing)
+	return u.repo.Update(ctx, existing, userID)
 }
 
+// Delete: прямой вызов с фильтром по userID в SQL — отдельный GetByID здесь
+// избыточен, в отличие от Update: Delete ничего не читает, значит ему нечего
+// "сохранять" из существующей записи. Если repo.Delete вернёт 0 affected rows —
+// вернёт ErrTargetNotFound сам.
 func (u *targetUsecase) Delete(ctx context.Context, userID uuid.UUID, targetID int64) error {
-	existing, err := u.repo.GetByID(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if existing.UserID != userID {
-		return domain.ErrTargetNotFound
-	}
-
-	return u.repo.Delete(ctx, targetID)
-}
-
-func NewTargetUsecase(repo TargetRepository) TargetUsecase {
-	return &targetUsecase{repo: repo}
+	return u.repo.Delete(ctx, targetID, userID)
 }
 
 func (u *targetUsecase) Create(ctx context.Context, userID uuid.UUID, url string, keyword string, intervalMinutes int) (domain.Target, error) {

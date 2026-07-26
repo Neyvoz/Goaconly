@@ -26,7 +26,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.uc.Register(r.Context(), req.Email, req.Password, req.CompanyName)
+	user, agency, err := h.uc.Register(r.Context(), req.Email, req.Password, req.CompanyName)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrUserAlreadyExists):
@@ -46,7 +46,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	responseJSON(w, http.StatusCreated, RegisterResponse{
 		ID:          user.ID.String(),
 		Email:       user.Email.String(),
-		CompanyName: user.CompanyName,
+		CompanyName: agency.Name,
 	})
 }
 

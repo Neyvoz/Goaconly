@@ -9,14 +9,19 @@ import (
 
 type TargetRepository interface {
 	Create(ctx context.Context, target domain.Target) (domain.Target, error)
-	GetByID(ctx context.Context, id int64) (domain.Target, error)
+	GetByID(ctx context.Context, id int64, userID uuid.UUID) (domain.Target, error)
 	GetAllActive(ctx context.Context) ([]domain.Target, error)
 	List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error)
-	Update(ctx context.Context, target domain.Target) (domain.Target, error)
-	Delete(ctx context.Context, id int64) error
+	Update(ctx context.Context, target domain.Target, userID uuid.UUID) (domain.Target, error)
+	Delete(ctx context.Context, id int64, userID uuid.UUID) error
 }
 
 type CheckResultRepository interface {
-	Save(ctx context.Context, result domain.CheckResult) error                                        // ctx, не ctv
-	GetLatestByTargetID(ctx context.Context, targetID int64, limit int) ([]domain.CheckResult, error) // Latest, не Lates
+	Save(ctx context.Context, result domain.CheckResult) error
+	GetLatestByTargetID(ctx context.Context, targetID int64, limit int) ([]domain.CheckResult, error)
+}
+
+type AgencyRepository interface {
+	Create(ctx context.Context, a domain.Agency) (domain.Agency, error)
+	GetByID(ctx context.Context, id uuid.UUID) (domain.Agency, error)
 }

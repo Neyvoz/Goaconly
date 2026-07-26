@@ -12,7 +12,7 @@ import (
 )
 
 type AuthUsecase interface {
-	Register(ctx context.Context, rawEmail, password, companyName string) (domain.User, error)
+	Register(ctx context.Context, rawEmail, password, companyName string) (domain.User, domain.Agency, error)
 	Login(ctx context.Context, rawEmail, password string) (accessToken, refreshToken string, err error)
 	Refresh(ctx context.Context, refreshToken string) (newAccessToken, newRefreshToken string, err error)
 	Logout(ctx context.Context, refreshToken string) error
@@ -20,6 +20,7 @@ type AuthUsecase interface {
 
 type authUsecase struct {
 	userRepo         UserRepository
+	agencyRepo       AgencyRepository
 	refreshTokenRepo RefreshTokenRepository
 	hasher           usecaseAuth.PasswordHasher
 	jwt              usecaseAuth.JWTService
@@ -48,7 +49,7 @@ func (a *authUsecase) Login(ctx context.Context, rawEmail string, password strin
 	}
 
 	// Генерация новой пары токенов
-	accessToken, err = a.jwt.GenerateAccessToken(user.ID, user.PlanID)
+	accessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role)
 	if err != nil {
 		return "", "", err
 	}
@@ -112,7 +113,7 @@ func (a *authUsecase) Refresh(ctx context.Context, refreshToken string) (newAcce
 		return "", "", err
 	}
 	// Генерация новой пары токенов как в Login
-	newAccessToken, err = a.jwt.GenerateAccessToken(user.ID, user.PlanID)
+	newAccessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role)
 	if err != nil {
 		return "", "", err
 	}
@@ -135,34 +136,48 @@ func (a *authUsecase) Refresh(ctx context.Context, refreshToken string) (newAcce
 	return newAccessToken, rawRefresh, nil
 }
 
-func (a *authUsecase) Register(ctx context.Context, rawEmail string, password string, companyName string) (domain.User, error) {
+func (a *authUsecase) Register(ctx context.Context, rawEmail string, password string, companyName string) (domain.User, domain.Agency, error) {
 	email, err := domain.NewEmail(rawEmail)
 	if err != nil {
-		return domain.User{}, err
+		return domain.User{}, domain.Agency{}, err
 	}
 
 	if len(password) > usecaseAuth.MaxPasswordBytes {
-		return domain.User{}, domain.ErrPasswordTooLong
+		return domain.User{}, domain.Agency{}, domain.ErrPasswordTooLong
 	}
 
 	hash, err := a.hasher.Hash(password)
 	if err != nil {
-		return domain.User{}, err
+		return domain.User{}, domain.Agency{}, err
+	}
+
+	agency, err := a.agencyRepo.Create(ctx, domain.Agency{
+		Name:   companyName,
+		PlanID: 1, // дефолтный (бесплатный/пробный) тариф
+	})
+	if err != nil {
+		return domain.User{}, domain.Agency{}, err
 	}
 
 	user := domain.User{
 		Email:        email,
 		PasswordHash: hash,
-		CompanyName:  companyName,
-		PlanID:       1,
+		AgencyID:     agency.ID,
+		Role:         domain.RoleOwner,
 		IsActive:     true,
 	}
 
-	return a.userRepo.Create(ctx, user)
+	createdUser, err := a.userRepo.Create(ctx, user)
+	if err != nil {
+		return domain.User{}, domain.Agency{}, err
+	}
+
+	return createdUser, agency, nil
 }
 
 func NewAuthUsecase(
 	userRepo UserRepository,
+	agencyRepo AgencyRepository,
 	refreshTokenRepo RefreshTokenRepository,
 	hasher usecaseAuth.PasswordHasher,
 	jwt usecaseAuth.JWTService,
@@ -170,6 +185,7 @@ func NewAuthUsecase(
 ) AuthUsecase {
 	return &authUsecase{
 		userRepo:         userRepo,
+		agencyRepo:       agencyRepo,
 		refreshTokenRepo: refreshTokenRepo,
 		hasher:           hasher,
 		jwt:              jwt,
