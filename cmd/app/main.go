@@ -36,6 +36,8 @@ func main() {
 	}
 	ctx := context.Background()
 
+	_ = godotenv.Load()
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -63,6 +65,8 @@ func main() {
 	if err := db.PingContext(ctx); err != nil {
 		log.Fatalf("failed to connect to db: %v", err)
 	}
+	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
 
 	// Сборка HTTP-слоя: repository -> usecase -> handler -> router
 	targetRepo := postgres.NewTargetRepo(db)
