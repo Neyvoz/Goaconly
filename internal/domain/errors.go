@@ -18,4 +18,5 @@ var (
 	ErrPasswordTooShort     = errors.New("password must be at least 8 bytes")
 	ErrTokenExpired         = errors.New("access token has expired")
 	ErrRefreshTokenNotFound = errors.New("refresh token not found")
+	ErrAgencyNotFound       = errors.New("agency not found")
 )

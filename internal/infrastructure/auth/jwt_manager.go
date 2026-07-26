@@ -27,15 +27,16 @@ func NewJWTManager(secretKey string, tokenDuration time.Duration) *JWTManager {
 }
 
 // GenerateAccessToken генерирует и подписывает новый токен для пользователя
-func (m *JWTManager) GenerateAccessToken(userID uuid.UUID, planID int64) (string, error) {
+func (m *JWTManager) GenerateAccessToken(userID, agencyID uuid.UUID, role domain.UserRole) (string, error) {
 	now := time.Now()
 	claims := usecaseAuth.Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(m.tokenDuration)),
 		},
-		UserID: userID,
-		PlanID: planID,
+		UserID:   userID,
+		AgencyID: agencyID,
+		Role:     role,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(m.secretKey)

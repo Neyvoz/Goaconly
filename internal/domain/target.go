@@ -17,12 +17,14 @@ type CheckJob struct {
 // Target — сайт или endpoint, который система мониторит.
 // Это центральная сущность домена.
 type Target struct {
-	ID            int64
-	UserID        uuid.UUID
-	URL           string
-	CheckInterval CheckInterval // в минутах
-	KeywordToFind string
-	IsActive      bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID              int64
+	ClientID        uuid.UUID
+	CreatedByUserID uuid.UUID
+	UserID          uuid.UUID
+	URL             string
+	CheckInterval   CheckInterval // в минутах
+	KeywordToFind   string
+	IsActive        bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

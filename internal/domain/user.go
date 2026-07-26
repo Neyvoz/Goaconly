@@ -26,9 +26,9 @@ type User struct {
 	ID           uuid.UUID
 	Email        Email
 	PasswordHash string
-	CompanyName  string
+	AgencyID     uuid.UUID
+	Role         UserRole
 	IsActive     bool
-	PlanID       int64
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }

@@ -70,12 +70,13 @@ func main() {
 	targetHandler := handler.NewTargetHandler(targetUsecase)
 
 	userRepo := postgres.NewUserRepo(db)
+	agencyRepo := postgres.NewAgencyRepo(db)
 	refreshTokenRepo := postgres.NewRefreshTokenRepo(db)
 	hasher := security.NewBcryptHasher(10)
 	jwtManager := authinfra.NewJWTManager(os.Getenv("JWT_SECRET"), 15*time.Minute)
 	refreshTokenTTL := 30 * 24 * time.Hour
 
-	authUsecase := usecase.NewAuthUsecase(userRepo, refreshTokenRepo, hasher, jwtManager, refreshTokenTTL)
+	authUsecase := usecase.NewAuthUsecase(userRepo, agencyRepo, refreshTokenRepo, hasher, jwtManager, refreshTokenTTL)
 	authHandler := handler.NewAuthHandler(authUsecase)
 
 	limiter := ratelimit.NewRedisLimiter(redisClient)
