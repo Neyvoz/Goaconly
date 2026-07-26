@@ -25,11 +25,14 @@ import (
 	usercase "goaconly/internal/usecase"
 	"goaconly/internal/worker"
 
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
 
 func main() {
 	ctx := context.Background()
+
+	_ = godotenv.Load()
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -47,13 +50,15 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
+	db, err := sql.Open("postgres", cfg.Database.DSN())
 	if err != nil {
 		log.Fatalf("failed to open db: %v", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		log.Fatalf("failed to connect to db: %v", err)
 	}
+	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
 
 	// Сборка HTTP-слоя: repository -> usecase -> handler -> router
 	targetRepo := postgres.NewTargetRepo(db)
