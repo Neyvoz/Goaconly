@@ -1,10 +1,11 @@
 package httpserver
 
 import (
+	"net/http"
+
 	"goaconly/internal/delivery/http/handler"
 	"goaconly/internal/delivery/http/middleware"
 	"goaconly/internal/infrastructure/config"
-	"net/http"
 
 	usecaseAuth "goaconly/internal/usecase/auth"
 )
@@ -13,28 +14,34 @@ type Dependencies struct {
 	TargetHandler *handler.TargetHandler
 	AuthHandler   *handler.AuthHandler
 	JWTService    usecaseAuth.JWTService
-	Limiter       middleware.Limiter
-	RateLimitCfg  config.RateLimitConfig
+	RateLimiter   middleware.RateLimiter
+	RateLimit     config.RateLimitConfig
 }
 
 func NewRouter(deps Dependencies) *http.ServeMux {
 	mux := http.NewServeMux()
-	protected := middleware.Auth(deps.JWTService)
 
-	authLimiter := middleware.RateLimitByIP(deps.Limiter, deps.RateLimitCfg, deps.RateLimitCfg.AuthRPS)
-	apiLimiter := middleware.RateLimitByUser(deps.Limiter, deps.RateLimitCfg, deps.RateLimitCfg.DefaultRPS)
+	auth := middleware.Auth(deps.JWTService)
+	authRateLimit := middleware.RateLimitByIP(deps.RateLimiter, deps.RateLimit.AuthRPS, deps.RateLimit.WindowLength)
+	defaultRateLimit := middleware.RateLimit(deps.RateLimiter, deps.RateLimit.DefaultRPS, deps.RateLimit.WindowLength)
 
-	// Публичные маршруты — только IP-based rate limit
-	mux.Handle("POST /api/v1/auth/register", authLimiter(http.HandlerFunc(deps.AuthHandler.Register)))
-	mux.Handle("POST /api/v1/auth/login", authLimiter(http.HandlerFunc(deps.AuthHandler.Login)))
-	mux.Handle("POST /api/v1/auth/refresh", authLimiter(http.HandlerFunc(deps.AuthHandler.Refresh)))
-	mux.Handle("POST /api/v1/auth/logout", authLimiter(http.HandlerFunc(deps.AuthHandler.Logout)))
-	// Защищённые маршруты — сначала Auth (кладёт userID в контекст), потом rate-limit по userID
-	mux.Handle("GET /api/v1/targets", protected(apiLimiter(http.HandlerFunc(deps.TargetHandler.List))))
-	mux.Handle("POST /api/v1/targets", protected(apiLimiter(http.HandlerFunc(deps.TargetHandler.Create))))
-	mux.Handle("GET /api/v1/targets/{id}", protected(apiLimiter(http.HandlerFunc(deps.TargetHandler.GetByID))))
-	mux.Handle("PUT /api/v1/targets/{id}", protected(apiLimiter(http.HandlerFunc(deps.TargetHandler.Update))))
-	mux.Handle("DELETE /api/v1/targets/{id}", protected(apiLimiter(http.HandlerFunc(deps.TargetHandler.Delete))))
+	// protected — общая цепочка для всех авторизованных роутов:
+	// сначала Auth (кладёт AgencyID/Role в контекст), затем RateLimit.
+	protected := func(h http.HandlerFunc) http.Handler {
+		return auth(defaultRateLimit(h))
+	}
+
+	// Публичные маршруты — rate-limit по IP
+	mux.Handle("POST /api/v1/auth/register", authRateLimit(http.HandlerFunc(deps.AuthHandler.Register)))
+	mux.Handle("POST /api/v1/auth/login", authRateLimit(http.HandlerFunc(deps.AuthHandler.Login)))
+	mux.Handle("POST /api/v1/auth/refresh", authRateLimit(http.HandlerFunc(deps.AuthHandler.Refresh)))
+	mux.Handle("POST /api/v1/auth/logout", authRateLimit(http.HandlerFunc(deps.AuthHandler.Logout)))
+	// Защищённые маршруты — Auth + RateLimit(по AgencyID)
+	mux.Handle("GET /api/v1/targets", protected(deps.TargetHandler.List))
+	mux.Handle("POST /api/v1/targets", protected(deps.TargetHandler.Create))
+	mux.Handle("GET /api/v1/targets/{id}", protected(deps.TargetHandler.GetByID))
+	mux.Handle("PUT /api/v1/targets/{id}", protected(deps.TargetHandler.Update))
+	mux.Handle("DELETE /api/v1/targets/{id}", protected(deps.TargetHandler.Delete))
 
 	return mux
 }

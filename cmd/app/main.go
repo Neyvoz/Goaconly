@@ -14,11 +14,11 @@ import (
 
 	httpserver "goaconly/internal/delivery/http"
 	"goaconly/internal/delivery/http/handler"
+	"goaconly/internal/delivery/http/middleware"
 	authinfra "goaconly/internal/infrastructure/auth"
 	"goaconly/internal/infrastructure/cache"
 	"goaconly/internal/infrastructure/config"
 	"goaconly/internal/infrastructure/netclient"
-	"goaconly/internal/infrastructure/ratelimit"
 	"goaconly/internal/infrastructure/security"
 	"goaconly/internal/repository/postgres"
 	"goaconly/internal/usecase"
@@ -31,9 +31,6 @@ import (
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Println("no .env file found, relying on real environment variables")
-	}
 	ctx := context.Background()
 
 	_ = godotenv.Load()
@@ -59,9 +56,6 @@ func main() {
 		log.Fatalf("failed to open db: %v", err)
 	}
 
-	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
-	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
-
 	if err := db.PingContext(ctx); err != nil {
 		log.Fatalf("failed to connect to db: %v", err)
 	}
@@ -83,14 +77,14 @@ func main() {
 	authUsecase := usecase.NewAuthUsecase(userRepo, agencyRepo, refreshTokenRepo, hasher, jwtManager, refreshTokenTTL)
 	authHandler := handler.NewAuthHandler(authUsecase)
 
-	limiter := ratelimit.NewRedisLimiter(redisClient)
+	rateLimiter := middleware.NewRedisRateLimiter(redisClient)
 
 	router := httpserver.NewRouter(httpserver.Dependencies{
 		TargetHandler: targetHandler,
 		AuthHandler:   authHandler,
 		JWTService:    jwtManager,
-		Limiter:       limiter,
-		RateLimitCfg:  cfg.RateLimit,
+		RateLimiter:   rateLimiter,
+		RateLimit:     cfg.RateLimit,
 	})
 	httpAddr := os.Getenv("HTTP_ADDR")
 	if httpAddr == "" {

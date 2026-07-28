@@ -1,88 +1,122 @@
-package middleware
+package middleware //ratelimit.go
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
+	"time"
 
-	"goaconly/internal/infrastructure/config"
+	"github.com/redis/go-redis/v9"
 )
 
-type Limiter interface {
-	Allow(ctx context.Context, key string, limit int, windowSeconds int) (bool, int, error)
+// RateLimiter — интерфейс над Redis-клиентом, а не прямая зависимость от
+// *redis.Client. Так middleware мокается в тестах без реального Redis.
+type RateLimiter interface {
+	Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error)
 }
 
-// RateLimitByIP используется для неаутентифицированных роутов (login, register),
-// где userID из контекста ещё недоступен.
-func RateLimitByIP(limiter Limiter, cfg config.RateLimitConfig, limit int) func(http.Handler) http.Handler {
-	windowSeconds := int(cfg.WindowLength.Seconds())
+type redisRateLimiter struct {
+	client *redis.Client
+}
+
+func NewRedisRateLimiter(client *redis.Client) RateLimiter {
+	return &redisRateLimiter{client: client}
+}
+
+// INCR и EXPIRE выполняются атомарно одной командой EVAL — без этого
+// между INCR и отдельным EXPIRE возможна гонка: если процесс упадёт
+// между ними, ключ останется в Redis без TTL навечно.
+var allowScript = redis.NewScript(`
+	local current = redis.call("INCR", KEYS[1])
+	if current == 1 then
+		redis.call("EXPIRE", KEYS[1], ARGV[1])
+	end
+	return current
+`)
+
+// Allow реализует fixed-window rate limiting через Lua-скрипт.
+func (l *redisRateLimiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
+	windowSeconds := int(window.Seconds())
+	if windowSeconds < 1 {
+		windowSeconds = 1
+	}
+
+	result, err := allowScript.Run(ctx, l.client, []string{key}, windowSeconds).Result()
+	if err != nil {
+		return false, fmt.Errorf("rate limiter: redis eval failed: %w", err)
+	}
+
+	count, ok := result.(int64)
+	if !ok {
+		return false, errors.New("rate limiter: unexpected redis response type")
+	}
+
+	return count <= int64(limit), nil
+}
+
+// RateLimit — middleware для авторизованных роутов. Лимитирует по AgencyID
+// из контекста (требует, чтобы Auth() middleware уже отработал раньше в цепочке).
+func RateLimit(limiter RateLimiter, rps int, window time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientIP(r)
-			key := fmt.Sprintf("ratelimit:ip:%s:%s", ip, r.URL.Path)
-
-			allowed, current, err := limiter.Allow(r.Context(), key, limit, windowSeconds)
+			agencyID, err := GetAgencyIDFromContext(r.Context())
 			if err != nil {
-				// Fail-open: если Redis недоступен, не блокируем легитимный трафик,
-				// но обязательно логируем — это сигнал деградации инфраструктуры.
+				responseError(w, http.StatusUnauthorized, errors.New("agency id not found in context"))
+				return
+			}
+
+			key := fmt.Sprintf("ratelimit:agency:%s", agencyID)
+			allowed, err := limiter.Allow(r.Context(), key, rps, window)
+			if err != nil {
+				// Fail-open: если Redis недоступен, пропускаем запрос, а не роняем API.
 				next.ServeHTTP(w, r)
 				return
 			}
 			if !allowed {
-				w.Header().Set("Retry-After", cfg.WindowLength.String())
-				responseError(w, http.StatusTooManyRequests, fmt.Errorf("rate limit exceeded: %d/%d", current, limit))
+				w.Header().Set("Retry-After", fmt.Sprintf("%d", int(window.Seconds())))
+				responseError(w, http.StatusTooManyRequests, errors.New("rate limit exceeded"))
 				return
 			}
+
 			next.ServeHTTP(w, r)
 		})
 	}
 }
 
-// RateLimitByUser используется для защищённых роутов, применяется ПОСЛЕ
-// middleware.Auth в цепочке — иначе userID в контексте ещё не будет.
-func RateLimitByUser(limiter Limiter, cfg config.RateLimitConfig, limit int) func(http.Handler) http.Handler {
-	windowSeconds := int(cfg.WindowLength.Seconds())
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			userID, err := GetUserIDFromContext(r.Context())
-			if err != nil {
-				// Если это случилось — значит middleware подключён неправильно
-				responseError(w, http.StatusInternalServerError, fmt.Errorf("rate limiter: user context missing"))
-				return
-			}
-			key := fmt.Sprintf("ratelimit:user:%s:%s", userID.String(), r.URL.Path)
-
-			allowed, current, err := limiter.Allow(r.Context(), key, limit, windowSeconds)
-			if err != nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			if !allowed {
-				w.Header().Set("Retry-After", cfg.WindowLength.String())
-				responseError(w, http.StatusTooManyRequests, fmt.Errorf("rate limit exceeded: %d/%d", current, limit))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// clientIP извлекает реальный IP клиента, учитывая возможный прокси/балансировщик
-// перед приложением (в проде между интернетом и Go-сервисом почти всегда стоит nginx/ALB).
+// clientIP извлекает IP клиента, учитывая возможный прокси (X-Forwarded-For).
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if idx := strings.IndexByte(xff, ','); idx != -1 {
-			return strings.TrimSpace(xff[:idx])
-		}
-		return strings.TrimSpace(xff)
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		return fwd
 	}
-
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// RateLimitByIP — middleware для НЕавторизованных роутов (login/register),
+// где AgencyID в контексте ещё нет.
+func RateLimitByIP(limiter RateLimiter, rps int, window time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := clientIP(r)
+
+			key := fmt.Sprintf("ratelimit:ip:%s", ip)
+			allowed, err := limiter.Allow(r.Context(), key, rps, window)
+			if err != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !allowed {
+				w.Header().Set("Retry-After", fmt.Sprintf("%d", int(window.Seconds())))
+				responseError(w, http.StatusTooManyRequests, errors.New("rate limit exceeded"))
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
 }
