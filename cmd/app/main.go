@@ -14,6 +14,7 @@ import (
 
 	httpserver "goaconly/internal/delivery/http"
 	"goaconly/internal/delivery/http/handler"
+	"goaconly/internal/delivery/http/middleware"
 	authinfra "goaconly/internal/infrastructure/auth"
 	"goaconly/internal/infrastructure/cache"
 	"goaconly/internal/infrastructure/config"
@@ -74,11 +75,14 @@ func main() {
 
 	authUsecase := usecase.NewAuthUsecase(userRepo, agencyRepo, refreshTokenRepo, hasher, jwtManager, refreshTokenTTL)
 	authHandler := handler.NewAuthHandler(authUsecase)
+	rateLimiter := middleware.NewRedisRateLimiter(redisClient)
 
 	router := httpserver.NewRouter(httpserver.Dependencies{
 		TargetHandler: targetHandler,
 		AuthHandler:   authHandler,
 		JWTService:    jwtManager,
+		RateLimiter:   rateLimiter,
+		RateLimit:     cfg.RateLimit,
 	})
 	httpAddr := os.Getenv("HTTP_ADDR")
 	if httpAddr == "" {
