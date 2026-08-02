@@ -46,7 +46,9 @@ func main() {
 	}
 	defer redisClient.Close()
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	}))
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -65,7 +67,7 @@ func main() {
 	// Сборка HTTP-слоя: repository -> usecase -> handler -> router
 	targetRepo := postgres.NewTargetRepo(db)
 	targetUsecase := usercase.NewTargetUsecase(targetRepo)
-	targetHandler := handler.NewTargetHandler(targetUsecase)
+	targetHandler := handler.NewTargetHandler(targetUsecase, logger)
 
 	userRepo := postgres.NewUserRepo(db)
 	agencyRepo := postgres.NewAgencyRepo(db)
@@ -98,7 +100,7 @@ func main() {
 
 	checker := netclient.NewChecker(logger)
 
-	uc := usercase.NewMonitoringUseCase(targetRepo, checkResultRepo, checker, nil, logger)
+	uc := usercase.NewMonitoringUseCase(targetRepo, checkResultRepo, checker, nil, logger, db)
 
 	pool := worker.NewPool(
 		10, 50,

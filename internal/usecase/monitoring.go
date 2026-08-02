@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"goaconly/internal/domain"
 	"goaconly/internal/worker"
@@ -20,6 +21,7 @@ type MonitoringUseCase struct {
 	checker         Checker
 	pool            *worker.Pool[domain.CheckJob]
 	logger          *slog.Logger
+	db              *sql.DB
 }
 
 func NewMonitoringUseCase(
@@ -28,6 +30,7 @@ func NewMonitoringUseCase(
 	checker Checker,
 	pool *worker.Pool[domain.CheckJob],
 	logger *slog.Logger,
+	db *sql.DB,
 ) *MonitoringUseCase {
 	return &MonitoringUseCase{
 		targetRepo:      targetRepo,
@@ -35,6 +38,7 @@ func NewMonitoringUseCase(
 		checker:         checker,
 		pool:            pool,
 		logger:          logger,
+		db:              db,
 	}
 }
 
@@ -65,6 +69,33 @@ func (uc *MonitoringUseCase) EnqueueAllTargets(ctx context.Context) error {
 func (uc *MonitoringUseCase) HandleCheckJob(ctx context.Context, job worker.Job[domain.CheckJob]) {
 	target := job.Payload.Target
 
+	lockCtx, lockCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer lockCancel()
+
+	tx, err := uc.db.BeginTx(lockCtx, nil)
+	if err != nil {
+		uc.logger.Error("monitoring: begin tx for advisory lock failed",
+			"target_id", target.ID,
+			"error", err,
+		)
+		return
+	}
+	defer tx.Rollback()
+
+	var acquired bool
+	if err := tx.QueryRowContext(lockCtx, "SELECT pg_try_advisory_xact_lock($1)", target.ID).Scan(&acquired); err != nil {
+		uc.logger.Error("monitoring: advisory lock query failed",
+			"target_id", target.ID,
+			"error", err,
+		)
+		return
+	}
+	if !acquired {
+		uc.logger.Debug("monitoring: target already being checked by another instance",
+			"target_id", target.ID,
+		)
+		return
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -92,6 +123,12 @@ func (uc *MonitoringUseCase) HandleCheckJob(ctx context.Context, job worker.Job[
 
 	if err := uc.checkResultRepo.Save(saveCtx, result); err != nil {
 		uc.logger.Error("monitoring: save result failed",
+			"target_id", target.ID,
+			"error", err,
+		)
+	}
+	if err := tx.Commit(); err != nil {
+		uc.logger.Error("monitoring: commit advisory lock tx failed",
 			"target_id", target.ID,
 			"error", err,
 		)

@@ -1,28 +1,28 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+	"goaconly/internal/delivery/http/middleware"
 	"goaconly/internal/domain"
 	"goaconly/internal/usecase"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
-
-	"github.com/google/uuid"
 )
 
 // TargetHandler — HTTP-обёртка над бизнес-логикой TargetUsecase.
 // Не содержит бизнес-правил — только парсинг запроса, вызов usecase,
 // маппинг ошибок в HTTP-статусы и сериализацию ответа.
 type TargetHandler struct {
-	uc usecase.TargetUsecase
+	uc     usecase.TargetUsecase
+	logger *slog.Logger
 }
 
 // NewTargetHandler — конструктор, через который main.go внедряет зависимость
-func NewTargetHandler(uc usecase.TargetUsecase) *TargetHandler {
-	return &TargetHandler{uc: uc}
+func NewTargetHandler(uc usecase.TargetUsecase, logger *slog.Logger) *TargetHandler {
+	return &TargetHandler{uc: uc, logger: logger}
 }
 
 // Create — POST /api/v1/targets
@@ -43,7 +43,11 @@ func (h *TargetHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := getUserIDFromContext(r.Context())
+	userID, err := middleware.GetUserIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
 
 	target, err := h.uc.Create(r.Context(), userID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
 	if err != nil {
@@ -53,6 +57,7 @@ func (h *TargetHandler) Create(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, domain.ErrTargetExists):
 			responseError(w, http.StatusConflict, err)
 		default:
+			h.logger.Error("target create failed", "error", err)
 			responseError(w, http.StatusInternalServerError, errors.New("internal server error"))
 		}
 		return
@@ -71,7 +76,11 @@ func (h *TargetHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("invalid target id"))
 		return
 	}
-	userID := getUserIDFromContext(r.Context())
+	userID, err := middleware.GetUserIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
 
 	target, err := h.uc.GetByID(r.Context(), userID, targetID)
 	if err != nil {
@@ -102,7 +111,11 @@ func (h *TargetHandler) List(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
-	userID := getUserIDFromContext(r.Context())
+	userID, err := middleware.GetUserIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
 	targets, total, err := h.uc.List(r.Context(), userID, limit, offset)
 	if err != nil {
 		responseError(w, http.StatusInternalServerError, errors.New("internal server error"))
@@ -142,7 +155,11 @@ func (h *TargetHandler) Update(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("url must be a valid http/https URL"))
 		return
 	}
-	userID := getUserIDFromContext(r.Context())
+	userID, err := middleware.GetUserIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
 
 	target, err := h.uc.Update(r.Context(), userID, targetID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
 	if err != nil {
@@ -168,7 +185,11 @@ func (h *TargetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("invalid target id"))
 		return
 	}
-	userID := getUserIDFromContext(r.Context())
+	userID, err := middleware.GetUserIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
 	err = h.uc.Delete(r.Context(), userID, targetID)
 	if err != nil {
 		switch {
@@ -180,12 +201,4 @@ func (h *TargetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// TODO: временная заглушка до Недели 6 (JWT). Возвращает фиксированный userID
-// для локальной разработки без авторизации.
-func getUserIDFromContext(ctx context.Context) uuid.UUID {
-	_ = ctx
-	id, _ := uuid.Parse("00000000-0000-0000-0000-000000000001")
-	return id
 }
