@@ -1,0 +1,24 @@
+{
+  "IconPath": "assets/icon.ico",
+  "FixedFileInfo": {
+    "FileVersion": {
+      "Major": 1,
+      "Minor": 0,
+      "Patch": 0,
+      "Build": 0
+    },
+    "ProductVersion": {
+      "Major": 1,
+      "Minor": 0,
+      "Patch": 0,
+      "Build": 0
+    }
+  },
+  "StringFileInfo": {
+    "CompanyName": "Goaconly",
+    "ProductName": "Goaconly",
+    "FileDescription": "Website monitoring for web studios and agencies",
+    "InternalName": "goaconly.exe",
+    "OriginalFilename": "goaconly.exe"
+  }
+}

@@ -26,40 +26,69 @@ import (
 	usercase "goaconly/internal/usecase"
 	"goaconly/internal/worker"
 
+	_ "embed"
+
+	"github.com/getlantern/systray"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
+	"github.com/pkg/browser"
 )
 
+//go:embed assets/icon.ico
+var trayIcon []byte
+
+var shutdownCancel context.CancelFunc
+
 func main() {
+	systray.Run(onReady, onExit)
+}
+func onReady() {
+	systray.SetIcon(trayIcon)
+	systray.SetTitle("Goaconly")
+	systray.SetTooltip("Goaconly")
+
+	mOpen := systray.AddMenuItem("Open", "Open in browser")
+	systray.AddSeparator()
+	mQuit := systray.AddMenuItem("Exit", "Finish the job")
+
+	logFile, err := os.OpenFile("goaconly.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		log.Fatalf("cannot open log file: %v", err)
+	}
+	logger := slog.New(slog.NewJSONHandler(logFile, nil))
+
 	ctx := context.Background()
 
 	_ = godotenv.Load()
 
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		logger.Error("config load failed", "error", err)
+		systray.Quit()
+		return
 	}
 
 	redisClient, err := cache.NewRedisClient(ctx, cfg.Redis)
 	if err != nil {
-		log.Fatalf("redis init: %v", err)
+		logger.Error("redis init failed", "error", err)
+		systray.Quit()
+		return
 	}
-	defer redisClient.Close()
-
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-	}))
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
+	shutdownCancel = cancel
 
 	db, err := sql.Open("postgres", cfg.Database.DSN())
 	if err != nil {
-		log.Fatalf("failed to open db: %v", err)
+		logger.Error("db open failed", "error", err)
+		systray.Quit()
+		return
 	}
 
 	if err := db.PingContext(ctx); err != nil {
-		log.Fatalf("failed to connect to db: %v", err)
+		logger.Error("db ping failed", "error", err)
+		systray.Quit()
+		return
 	}
 	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
 	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
@@ -150,10 +179,39 @@ func main() {
 		}
 	}()
 
-	// Ожидание сигнала завершения
-	<-ctx.Done()
-	logger.Info("shutdown signal received, waiting for workers...")
+	localURL := "http://localhost" + httpAddr
+	if err := browser.OpenURL(localURL); err != nil {
+		logger.Warn("failed to auto-open browser", "error", err)
+	}
 
-	pool.Wait()
-	logger.Info("all workers done, goodbye")
+	// Обработчики пунктов меню трея
+	go func() {
+		for {
+			select {
+			case <-mOpen.ClickedCh:
+				_ = browser.OpenURL(localURL)
+			case <-mQuit.ClickedCh:
+				systray.Quit()
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	// Ожидание сигнала завершения
+	go func() {
+		<-ctx.Done()
+		logger.Info("shutdown signal received, waiting for workers...")
+		pool.Wait()
+		logger.Info("all workers done, goodbye")
+		redisClient.Close()
+		systray.Quit()
+	}()
+}
+
+func onExit() {
+	if shutdownCancel != nil {
+		shutdownCancel()
+	}
 }

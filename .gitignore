@@ -1,8 +1,8 @@
-@"
 # Бинарники
 *.exe
 *.out
 /bin/
+resource.syso
 
 # Переменные окружения
 .env
@@ -14,4 +14,6 @@
 
 # Go
 vendor/
-"@ | Set-Content .gitignore
+
+# Runtime artifacts
+goaconly.log
