@@ -25,3 +25,9 @@ type AgencyRepository interface {
 	Create(ctx context.Context, a domain.Agency) (domain.Agency, error)
 	GetByID(ctx context.Context, id uuid.UUID) (domain.Agency, error)
 }
+
+type ClientRepository interface {
+	Create(ctx context.Context, c domain.Client) (domain.Client, error)
+	List(ctx context.Context, agencyID uuid.UUID) ([]domain.Client, error)
+	Delete(ctx context.Context, id uuid.UUID, agencyID uuid.UUID) error
+}

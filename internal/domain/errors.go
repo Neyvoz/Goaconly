@@ -19,4 +19,6 @@ var (
 	ErrTokenExpired         = errors.New("access token has expired")
 	ErrRefreshTokenNotFound = errors.New("refresh token not found")
 	ErrAgencyNotFound       = errors.New("agency not found")
+	ErrClientNotFound       = errors.New("client not found")
+	ErrDuplicateSlug        = errors.New("slug already exists")
 )

@@ -43,5 +43,8 @@ func NewRouter(deps Dependencies) *http.ServeMux {
 	mux.Handle("PUT /api/v1/targets/{id}", protected(deps.TargetHandler.Update))
 	mux.Handle("DELETE /api/v1/targets/{id}", protected(deps.TargetHandler.Delete))
 
+	fs := http.FileServer(http.Dir("web"))
+	mux.Handle("/", fs)
+
 	return mux
 }
