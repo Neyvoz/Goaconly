@@ -110,8 +110,13 @@ func onReady() {
 
 	rateLimiter := middleware.NewRedisRateLimiter(redisClient)
 
+	clientRepo := postgres.NewClientRepo(db)
+	clientUsecase := usecase.NewClientUsecase(clientRepo)
+	clientHandler := handler.NewClientHandler(clientUsecase)
+
 	router := httpserver.NewRouter(httpserver.Dependencies{
 		TargetHandler: targetHandler,
+		ClientHandler: clientHandler,
 		AuthHandler:   authHandler,
 		JWTService:    jwtManager,
 		RateLimiter:   rateLimiter,

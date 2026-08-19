@@ -14,7 +14,7 @@ type ErrorResponse struct {
 // respondJSON — централизованная запись JSON-ответа.
 // Гарантирует правильный порядок: сначала заголовки, потом статус, потом тело.
 func responseJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=uft-8")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(payload)
 }

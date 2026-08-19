@@ -5,6 +5,7 @@ import (
 
 	"goaconly/internal/delivery/http/handler"
 	"goaconly/internal/delivery/http/middleware"
+	"goaconly/internal/domain"
 	"goaconly/internal/infrastructure/config"
 
 	usecaseAuth "goaconly/internal/usecase/auth"
@@ -12,6 +13,7 @@ import (
 
 type Dependencies struct {
 	TargetHandler *handler.TargetHandler
+	ClientHandler *handler.ClientHandler
 	AuthHandler   *handler.AuthHandler
 	JWTService    usecaseAuth.JWTService
 	RateLimiter   middleware.RateLimiter
@@ -30,6 +32,10 @@ func NewRouter(deps Dependencies) *http.ServeMux {
 	protected := func(h http.HandlerFunc) http.Handler {
 		return auth(defaultRateLimit(h))
 	}
+	// protectedRoles — то же самое, что protected, плюс ролевое ограничение
+	protectedRoles := func(h http.HandlerFunc, roles ...domain.UserRole) http.Handler {
+		return auth(defaultRateLimit(middleware.RequireRole(roles...)(h)))
+	}
 
 	// Публичные маршруты — rate-limit по IP
 	mux.Handle("POST /api/v1/auth/register", authRateLimit(http.HandlerFunc(deps.AuthHandler.Register)))
@@ -42,6 +48,11 @@ func NewRouter(deps Dependencies) *http.ServeMux {
 	mux.Handle("GET /api/v1/targets/{id}", protected(deps.TargetHandler.GetByID))
 	mux.Handle("PUT /api/v1/targets/{id}", protected(deps.TargetHandler.Update))
 	mux.Handle("DELETE /api/v1/targets/{id}", protected(deps.TargetHandler.Delete))
+
+	// Clients: чтение доступно всем ролям, создание/удаление — только owner/admin.
+	mux.Handle("GET /api/v1/clients", protected(deps.ClientHandler.List))
+	mux.Handle("POST /api/v1/clients", protectedRoles(deps.ClientHandler.Create, domain.RoleOwner, domain.RoleAdmin))
+	mux.Handle("DELETE /api/v1/clients/{id}", protectedRoles(deps.ClientHandler.Delete, domain.RoleOwner, domain.RoleAdmin))
 
 	fs := http.FileServer(http.Dir("web"))
 	mux.Handle("/", fs)
