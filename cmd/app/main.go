@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"github.com/pkg/browser"
+	"github.com/redis/go-redis/v9"
 )
 
 //go:embed assets/icon.ico
@@ -41,6 +43,22 @@ var shutdownCancel context.CancelFunc
 
 func main() {
 	systray.Run(onReady, onExit)
+}
+func retryUntil(logger *slog.Logger, name string, maxWait, interval time.Duration, fn func() error) error {
+	deadline := time.Now().Add(maxWait)
+	attempt := 0
+	for {
+		attempt++
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("giving up after %d attempts: %w", attempt, err)
+		}
+		logger.Warn(name+": not ready yet, retrying", "attempt", attempt, "error", err)
+		time.Sleep(interval)
+	}
 }
 func onReady() {
 	systray.SetIcon(trayIcon)
@@ -68,9 +86,14 @@ func onReady() {
 		return
 	}
 
-	redisClient, err := cache.NewRedisClient(ctx, cfg.Redis)
+	var redisClient *redis.Client
+	err = retryUntil(logger, "redis", 60*time.Second, 2*time.Second, func() error {
+		var er error
+		redisClient, er = cache.NewRedisClient(ctx, cfg.Redis)
+		return er
+	})
 	if err != nil {
-		logger.Error("redis init failed", "error", err)
+		logger.Error("redis init failed after retries", "error", err)
 		systray.Quit()
 		return
 	}
@@ -85,11 +108,15 @@ func onReady() {
 		return
 	}
 
-	if err := db.PingContext(ctx); err != nil {
-		logger.Error("db ping failed", "error", err)
+	err = retryUntil(logger, "postgres", 60*time.Second, 2*time.Second, func() error {
+		return db.PingContext(ctx)
+	})
+	if err != nil {
+		logger.Error("db ping failed after retries", "error", err)
 		systray.Quit()
 		return
 	}
+
 	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
 	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
 
@@ -114,13 +141,17 @@ func onReady() {
 	clientUsecase := usecase.NewClientUsecase(clientRepo)
 	clientHandler := handler.NewClientHandler(clientUsecase)
 
+	profileUsecase := usecase.NewProfileUsecase(userRepo, agencyRepo)
+	profileHandler := handler.NewProfileHandler(profileUsecase)
+
 	router := httpserver.NewRouter(httpserver.Dependencies{
-		TargetHandler: targetHandler,
-		ClientHandler: clientHandler,
-		AuthHandler:   authHandler,
-		JWTService:    jwtManager,
-		RateLimiter:   rateLimiter,
-		RateLimit:     cfg.RateLimit,
+		TargetHandler:  targetHandler,
+		ClientHandler:  clientHandler,
+		AuthHandler:    authHandler,
+		JWTService:     jwtManager,
+		RateLimiter:    rateLimiter,
+		RateLimit:      cfg.RateLimit,
+		ProfileHandler: profileHandler,
 	})
 	httpAddr := os.Getenv("HTTP_ADDR")
 	if httpAddr == "" {

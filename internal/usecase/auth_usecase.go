@@ -49,7 +49,7 @@ func (a *authUsecase) Login(ctx context.Context, rawEmail string, password strin
 	}
 
 	// Генерация новой пары токенов
-	accessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role)
+	accessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role, user.Email.String())
 	if err != nil {
 		return "", "", err
 	}
@@ -113,7 +113,7 @@ func (a *authUsecase) Refresh(ctx context.Context, refreshToken string) (newAcce
 		return "", "", err
 	}
 	// Генерация новой пары токенов как в Login
-	newAccessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role)
+	newAccessToken, err = a.jwt.GenerateAccessToken(user.ID, user.AgencyID, user.Role, user.Email.String())
 	if err != nil {
 		return "", "", err
 	}

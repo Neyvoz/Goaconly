@@ -12,4 +12,5 @@ type Claims struct {
 	UserID   uuid.UUID       `json:"uid"`
 	AgencyID uuid.UUID       `json:"aid"`
 	Role     domain.UserRole `json:"role"`
+	Email    string          `json:"email"`
 }

@@ -12,12 +12,13 @@ import (
 )
 
 type Dependencies struct {
-	TargetHandler *handler.TargetHandler
-	ClientHandler *handler.ClientHandler
-	AuthHandler   *handler.AuthHandler
-	JWTService    usecaseAuth.JWTService
-	RateLimiter   middleware.RateLimiter
-	RateLimit     config.RateLimitConfig
+	TargetHandler  *handler.TargetHandler
+	ClientHandler  *handler.ClientHandler
+	AuthHandler    *handler.AuthHandler
+	JWTService     usecaseAuth.JWTService
+	RateLimiter    middleware.RateLimiter
+	RateLimit      config.RateLimitConfig
+	ProfileHandler *handler.ProfileHandler
 }
 
 func NewRouter(deps Dependencies) *http.ServeMux {
@@ -53,6 +54,7 @@ func NewRouter(deps Dependencies) *http.ServeMux {
 	mux.Handle("GET /api/v1/clients", protected(deps.ClientHandler.List))
 	mux.Handle("POST /api/v1/clients", protectedRoles(deps.ClientHandler.Create, domain.RoleOwner, domain.RoleAdmin))
 	mux.Handle("DELETE /api/v1/clients/{id}", protectedRoles(deps.ClientHandler.Delete, domain.RoleOwner, domain.RoleAdmin))
+	mux.Handle("GET /api/v1/me", protected(deps.ProfileHandler.Me))
 
 	fs := http.FileServer(http.Dir("web"))
 	mux.Handle("/", fs)
