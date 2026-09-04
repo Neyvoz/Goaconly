@@ -31,3 +31,17 @@ type ClientRepository interface {
 	List(ctx context.Context, agencyID uuid.UUID) ([]domain.Client, error)
 	Delete(ctx context.Context, id uuid.UUID, agencyID uuid.UUID) error
 }
+
+type UserRepository interface {
+	Create(ctx context.Context, user domain.User) (domain.User, error)
+	GetByEmail(ctx context.Context, email domain.Email) (domain.User, error)
+	GetByID(ctx context.Context, id uuid.UUID) (domain.User, error)
+	ListByAgency(ctx context.Context, agencyID uuid.UUID) ([]domain.User, error)
+}
+
+type RefreshTokenRepository interface {
+	Store(ctx context.Context, t domain.RefreshToken) error
+	GetByHash(ctx context.Context, tokenHash string) (domain.RefreshToken, error)
+	Revoke(ctx context.Context, id uuid.UUID) error
+	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
+}

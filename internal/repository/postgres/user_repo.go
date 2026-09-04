@@ -90,3 +90,33 @@ func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (domain.User, erro
 	}
 	return t, nil
 }
+
+// ListByAgency возвращает всех сотрудников агентства — для страницы Team.
+func (r *userRepo) ListByAgency(ctx context.Context, agencyID uuid.UUID) ([]domain.User, error) {
+	const q = `
+		SELECT id, email, password_hash, agency_id, role, is_active, created_at, updated_at
+		FROM users
+		WHERE agency_id = $1
+		ORDER BY created_at ASC
+	`
+	rows, err := r.db.QueryContext(ctx, q, agencyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []domain.User
+	for rows.Next() {
+		var u domain.User
+		var email string
+		if err := rows.Scan(&u.ID, &email, &u.PasswordHash, &u.AgencyID, &u.Role, &u.IsActive, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, err
+		}
+		u.Email, err = domain.NewEmail(email)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}

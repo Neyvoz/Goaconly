@@ -21,4 +21,5 @@ var (
 	ErrAgencyNotFound       = errors.New("agency not found")
 	ErrClientNotFound       = errors.New("client not found")
 	ErrDuplicateSlug        = errors.New("slug already exists")
+	ErrInvalidRole          = errors.New("invalid role")
 )
