@@ -19,6 +19,7 @@ type Dependencies struct {
 	RateLimiter    middleware.RateLimiter
 	RateLimit      config.RateLimitConfig
 	ProfileHandler *handler.ProfileHandler
+	TeamHandler    *handler.TeamHandler
 }
 
 func NewRouter(deps Dependencies) *http.ServeMux {
@@ -55,6 +56,10 @@ func NewRouter(deps Dependencies) *http.ServeMux {
 	mux.Handle("POST /api/v1/clients", protectedRoles(deps.ClientHandler.Create, domain.RoleOwner, domain.RoleAdmin))
 	mux.Handle("DELETE /api/v1/clients/{id}", protectedRoles(deps.ClientHandler.Delete, domain.RoleOwner, domain.RoleAdmin))
 	mux.Handle("GET /api/v1/me", protected(deps.ProfileHandler.Me))
+
+	// Team: чтение доступно всем ролям, добавление сотрудника — только owner/admin.
+	mux.Handle("GET /api/v1/team/members", protected(deps.TeamHandler.ListMembers))
+	mux.Handle("POST /api/v1/team/members", protectedRoles(deps.TeamHandler.AddMember, domain.RoleOwner, domain.RoleAdmin))
 
 	fs := http.FileServer(http.Dir("web"))
 	mux.Handle("/", fs)

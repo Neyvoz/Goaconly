@@ -144,6 +144,9 @@ func onReady() {
 	profileUsecase := usecase.NewProfileUsecase(userRepo, agencyRepo)
 	profileHandler := handler.NewProfileHandler(profileUsecase)
 
+	teamUsecase := usecase.NewTeamUsecase(userRepo, hasher)
+	teamHandler := handler.NewTeamHandler(teamUsecase)
+
 	router := httpserver.NewRouter(httpserver.Dependencies{
 		TargetHandler:  targetHandler,
 		ClientHandler:  clientHandler,
@@ -152,6 +155,7 @@ func onReady() {
 		RateLimiter:    rateLimiter,
 		RateLimit:      cfg.RateLimit,
 		ProfileHandler: profileHandler,
+		TeamHandler:    teamHandler,
 	})
 	httpAddr := os.Getenv("HTTP_ADDR")
 	if httpAddr == "" {
