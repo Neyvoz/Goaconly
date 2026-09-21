@@ -20,7 +20,7 @@ func NewTargetRepo(db *sql.DB) *targetRepo {
 
 func (r *targetRepo) GetAllActive(ctx context.Context) ([]domain.Target, error) {
 	const q = `
-		SELECT id, user_id, url, check_interval, keyword_to_find, is_active, created_at, updated_at
+		SELECT id, client_id, url, created_by_user_id, check_interval, keyword_to_find, is_active, created_at, updated_at
 		FROM targets
 		WHERE is_active = true
 	`
@@ -34,7 +34,7 @@ func (r *targetRepo) GetAllActive(ctx context.Context) ([]domain.Target, error) 
 	for rows.Next() {
 		var t domain.Target
 		if err := rows.Scan(
-			&t.ID, &t.UserID, &t.URL, &t.CheckInterval,
+			&t.ID, &t.ClientID, &t.URL, &t.CreatedByUserID, &t.CheckInterval,
 			&t.KeywordToFind, &t.IsActive, &t.CreatedAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -44,30 +44,37 @@ func (r *targetRepo) GetAllActive(ctx context.Context) ([]domain.Target, error) 
 	return targets, rows.Err()
 }
 
-func (r *targetRepo) Create(ctx context.Context, t domain.Target) (domain.Target, error) {
+func (r *targetRepo) Create(ctx context.Context, agencyID uuid.UUID, t domain.Target) (domain.Target, error) {
 	const q = `
-		INSERT INTO targets (user_id, url, check_interval, keyword_to_find, is_active)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO targets (client_id, created_by_user_id, url, check_interval, keyword_to_find, is_active)
+		SELECT c.id, $2, $3, $4, $5, $6
+		FROM clients c
+		WHERE c.id = $1 AND c.agency_id = $7
 		RETURNING id, created_at, updated_at
 	`
 	err := r.db.QueryRowContext(ctx, q,
-		t.UserID, t.URL, t.CheckInterval, t.KeywordToFind, t.IsActive,
+		t.ClientID, t.CreatedByUserID, t.URL, t.CheckInterval, t.KeywordToFind, t.IsActive, agencyID,
 	).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Target{}, domain.ErrClientNotFound
+	}
 	if err != nil {
 		return domain.Target{}, err
 	}
 	return t, nil
 }
 
-func (r *targetRepo) GetByID(ctx context.Context, id int64, userID uuid.UUID) (domain.Target, error) {
+func (r *targetRepo) GetByID(ctx context.Context, targetID int64, agencyID uuid.UUID) (domain.Target, error) {
 	const q = `
-		SELECT id, user_id, url, check_interval, keyword_to_find, is_active, created_at, updated_at
-		FROM targets
-		WHERE id = $1 AND user_id = $2
+		SELECT t.id, t.client_id, t.created_by_user_id, t.url, t.check_interval,
+		       t.keyword_to_find, t.is_active, t.created_at, t.updated_at
+		FROM targets t
+		JOIN clients c ON c.id = t.client_id
+		WHERE t.id = $1 AND c.agency_id = $2
 	`
 	var t domain.Target
-	err := r.db.QueryRowContext(ctx, q, id, userID).Scan(
-		&t.ID, &t.UserID, &t.URL, &t.CheckInterval,
+	err := r.db.QueryRowContext(ctx, q, targetID, agencyID).Scan(
+		&t.ID, &t.ClientID, &t.CreatedByUserID, &t.URL, &t.CheckInterval,
 		&t.KeywordToFind, &t.IsActive, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -79,21 +86,28 @@ func (r *targetRepo) GetByID(ctx context.Context, id int64, userID uuid.UUID) (d
 	return t, nil
 }
 
-func (r *targetRepo) List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error) {
-	const countQ = `SELECT COUNT(*) FROM targets WHERE user_id = $1`
+func (r *targetRepo) List(ctx context.Context, agencyID uuid.UUID, clientID *uuid.UUID, limit, offset int) ([]domain.Target, int, error) {
+	const countQ = `
+			SELECT COUNT(*)
+			FROM targets t
+			JOIN clients c ON c.id = t.client_id
+			WHERE c.agency_id = $1 AND ($2::uuid IS NULL OR t.client_id = $2)
+		`
 	var total int
-	if err := r.db.QueryRowContext(ctx, countQ, userID).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, countQ, agencyID, clientID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	const listQ = `
-		SELECT id, user_id, url, check_interval, keyword_to_find, is_active, created_at, updated_at
-		FROM targets
-		WHERE user_id = $1
-		ORDER BY created_at DESC
-		LIMIT $2 OFFSET $3
-	`
-	rows, err := r.db.QueryContext(ctx, listQ, userID, limit, offset)
+	SELECT t.id, t.client_id, t.created_by_user_id, t.url, t.check_interval,
+	       t.keyword_to_find, t.is_active, t.created_at, t.updated_at
+	FROM targets t
+	JOIN clients c ON c.id = t.client_id
+	WHERE c.agency_id = $1 AND ($2::uuid IS NULL OR t.client_id = $2)
+	ORDER BY t.created_at DESC
+	LIMIT $3 OFFSET $4
+`
+	rows, err := r.db.QueryContext(ctx, listQ, agencyID, clientID, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -103,7 +117,7 @@ func (r *targetRepo) List(ctx context.Context, userID uuid.UUID, limit, offset i
 	for rows.Next() {
 		var t domain.Target
 		if err := rows.Scan(
-			&t.ID, &t.UserID, &t.URL, &t.CheckInterval,
+			&t.ID, &t.ClientID, &t.CreatedByUserID, &t.URL, &t.CheckInterval,
 			&t.KeywordToFind, &t.IsActive, &t.CreatedAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, 0, err
@@ -113,15 +127,18 @@ func (r *targetRepo) List(ctx context.Context, userID uuid.UUID, limit, offset i
 	return targets, total, rows.Err()
 }
 
-func (r *targetRepo) Update(ctx context.Context, t domain.Target, userID uuid.UUID) (domain.Target, error) {
+func (r *targetRepo) Update(ctx context.Context, t domain.Target, agencyID uuid.UUID) (domain.Target, error) {
 	const q = `
-		UPDATE targets
+		UPDATE targets t
 		SET url = $1, check_interval = $2, keyword_to_find = $3, updated_at = now()
-		WHERE id = $4 AND user_id = $5
-		RETURNING updated_at
+		FROM clients c
+		WHERE t.id = $4
+		  AND t.client_id = c.id
+		  AND c.agency_id = $5
+		RETURNING t.updated_at
 	`
 	err := r.db.QueryRowContext(ctx, q,
-		t.URL, t.CheckInterval, t.KeywordToFind, t.ID, userID,
+		t.URL, t.CheckInterval, t.KeywordToFind, t.ID, agencyID,
 	).Scan(&t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Target{}, domain.ErrTargetNotFound
@@ -132,9 +149,15 @@ func (r *targetRepo) Update(ctx context.Context, t domain.Target, userID uuid.UU
 	return t, nil
 }
 
-func (r *targetRepo) Delete(ctx context.Context, id int64, userID uuid.UUID) error {
-	const q = `DELETE FROM targets WHERE id = $1 AND user_id = $2`
-	result, err := r.db.ExecContext(ctx, q, id, userID)
+func (r *targetRepo) Delete(ctx context.Context, targetID int64, agencyID uuid.UUID) error {
+	const q = `
+		DELETE FROM targets t
+		USING clients c
+		WHERE t.id = $1
+		  AND t.client_id = c.id
+		  AND c.agency_id = $2
+	`
+	result, err := r.db.ExecContext(ctx, q, targetID, agencyID)
 	if err != nil {
 		return err
 	}

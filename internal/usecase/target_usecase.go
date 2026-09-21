@@ -9,11 +9,11 @@ import (
 
 // Методы Create, GetByID, List, Update, Delete
 type TargetUsecase interface {
-	Create(ctx context.Context, userID uuid.UUID, url string, keyword string, intervalMinutes int) (domain.Target, error)
-	GetByID(ctx context.Context, userID uuid.UUID, targetID int64) (domain.Target, error)
-	List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error)
-	Update(ctx context.Context, userID uuid.UUID, targetID int64, url string, keyword string, intervalMinutes int) (domain.Target, error)
-	Delete(ctx context.Context, userID uuid.UUID, targetID int64) error
+	Create(ctx context.Context, agencyID, clientID, createdByUserID uuid.UUID, url, keyword string, intervalMinutes int) (domain.Target, error)
+	GetByID(ctx context.Context, agencyID uuid.UUID, targetID int64) (domain.Target, error)
+	List(ctx context.Context, agencyID uuid.UUID, clientID *uuid.UUID, limit, offset int) ([]domain.Target, int, error)
+	Update(ctx context.Context, agencyID uuid.UUID, targetID int64, url string, keyword string, intervalMinutes int) (domain.Target, error)
+	Delete(ctx context.Context, agencyID uuid.UUID, targetID int64) error
 }
 
 // targetUsecase — приватная реализация интерфейса TargetUsecase.
@@ -32,8 +32,8 @@ func (u *targetUsecase) GetByID(ctx context.Context, userID uuid.UUID, targetID 
 	return u.repo.GetByID(ctx, targetID, userID)
 }
 
-func (u *targetUsecase) List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error) {
-	return u.repo.List(ctx, userID, limit, offset)
+func (u *targetUsecase) List(ctx context.Context, agencyID uuid.UUID, clientID *uuid.UUID, limit, offset int) ([]domain.Target, int, error) {
+	return u.repo.List(ctx, agencyID, clientID, limit, offset)
 }
 
 func (u *targetUsecase) Update(ctx context.Context, userID uuid.UUID, targetID int64, url string, keyword string, intervalMinutes int) (domain.Target, error) {
@@ -64,18 +64,19 @@ func (u *targetUsecase) Delete(ctx context.Context, userID uuid.UUID, targetID i
 	return u.repo.Delete(ctx, targetID, userID)
 }
 
-func (u *targetUsecase) Create(ctx context.Context, userID uuid.UUID, url string, keyword string, intervalMinutes int) (domain.Target, error) {
+func (u *targetUsecase) Create(ctx context.Context, agencyID, clientID, createdByUserID uuid.UUID, url string, keyword string, intervalMinutes int) (domain.Target, error) {
 	if intervalMinutes < 1 || intervalMinutes > 1440 {
 		return domain.Target{}, domain.ErrInvalidInterval
 	}
 	target := domain.Target{
-		UserID:        userID,
-		URL:           url,
-		KeywordToFind: keyword,
-		CheckInterval: domain.CheckInterval(intervalMinutes),
-		IsActive:      true,
+		ClientID:        clientID,
+		CreatedByUserID: createdByUserID,
+		URL:             url,
+		KeywordToFind:   keyword,
+		CheckInterval:   domain.CheckInterval(intervalMinutes),
+		IsActive:        true,
 	}
-	created, err := u.repo.Create(ctx, target)
+	created, err := u.repo.Create(ctx, agencyID, target)
 	if err != nil {
 		return domain.Target{}, err
 	}
