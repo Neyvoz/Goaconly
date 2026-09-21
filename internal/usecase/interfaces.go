@@ -8,12 +8,12 @@ import (
 )
 
 type TargetRepository interface {
-	Create(ctx context.Context, target domain.Target) (domain.Target, error)
-	GetByID(ctx context.Context, id int64, userID uuid.UUID) (domain.Target, error)
+	Create(ctx context.Context, agencyID uuid.UUID, target domain.Target) (domain.Target, error)
+	GetByID(ctx context.Context, targetID int64, agencyID uuid.UUID) (domain.Target, error)
 	GetAllActive(ctx context.Context) ([]domain.Target, error)
-	List(ctx context.Context, userID uuid.UUID, limit, offset int) ([]domain.Target, int, error)
-	Update(ctx context.Context, target domain.Target, userID uuid.UUID) (domain.Target, error)
-	Delete(ctx context.Context, id int64, userID uuid.UUID) error
+	List(ctx context.Context, agencyID uuid.UUID, clientID *uuid.UUID, limit, offset int) ([]domain.Target, int, error)
+	Update(ctx context.Context, target domain.Target, agencyID uuid.UUID) (domain.Target, error)
+	Delete(ctx context.Context, targetID int64, agencyID uuid.UUID) error
 }
 
 type CheckResultRepository interface {

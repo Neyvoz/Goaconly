@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/google/uuid"
 )
 
 // TargetHandler — HTTP-обёртка над бизнес-логикой TargetUsecase.
@@ -36,10 +38,25 @@ func (h *TargetHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clientID, err := uuid.Parse(req.ClientID)
+	if err != nil {
+		responseError(w, http.StatusBadRequest, errors.New("client_id must be a valid UUID"))
+		return
+	}
+
 	// Валидация ФОРМАТА (не бизнес-правил) — задача хендлера
 	parsedURL, err := url.ParseRequestURI(req.URL)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		responseError(w, http.StatusBadRequest, errors.New("url must be a valid http/https URL"))
+		return
+	}
+
+	// agencyID — "кто спрашивает", из JWT, подделать нельзя.
+	// userID — "кто конкретно нажал кнопку", для аудита CreatedByUserID.
+	// Оба значения берутся ТОЛЬКО из контекста, никогда из тела запроса.
+	agencyID, err := middleware.GetAgencyIDFromContext(r.Context())
+	if err != nil {
+		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
 
@@ -49,11 +66,13 @@ func (h *TargetHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, err := h.uc.Create(r.Context(), userID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
+	target, err := h.uc.Create(r.Context(), agencyID, clientID, userID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrInvalidInterval):
 			responseError(w, http.StatusUnprocessableEntity, err)
+		case errors.Is(err, domain.ErrTargetExists):
+			responseError(w, http.StatusConflict, err)
 		case errors.Is(err, domain.ErrTargetExists):
 			responseError(w, http.StatusConflict, err)
 		default:
@@ -76,13 +95,13 @@ func (h *TargetHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("invalid target id"))
 		return
 	}
-	userID, err := middleware.GetUserIDFromContext(r.Context())
+	agencyID, err := middleware.GetUserIDFromContext(r.Context())
 	if err != nil {
 		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
 
-	target, err := h.uc.GetByID(r.Context(), userID, targetID)
+	target, err := h.uc.GetByID(r.Context(), agencyID, targetID)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrTargetNotFound):
@@ -111,12 +130,21 @@ func (h *TargetHandler) List(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
-	userID, err := middleware.GetUserIDFromContext(r.Context())
+	agencyID, err := middleware.GetUserIDFromContext(r.Context())
 	if err != nil {
 		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
-	targets, total, err := h.uc.List(r.Context(), userID, limit, offset)
+	var clientID *uuid.UUID
+	if raw := r.URL.Query().Get("client_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err == nil {
+			responseError(w, http.StatusBadRequest, errors.New("client_id must be a valid UUID"))
+			return
+		}
+		clientID = &parsed
+	}
+	targets, total, err := h.uc.List(r.Context(), agencyID, clientID, limit, offset)
 	if err != nil {
 		responseError(w, http.StatusInternalServerError, errors.New("internal server error"))
 		return
@@ -155,13 +183,13 @@ func (h *TargetHandler) Update(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("url must be a valid http/https URL"))
 		return
 	}
-	userID, err := middleware.GetUserIDFromContext(r.Context())
+	agencyID, err := middleware.GetUserIDFromContext(r.Context())
 	if err != nil {
 		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
 
-	target, err := h.uc.Update(r.Context(), userID, targetID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
+	target, err := h.uc.Update(r.Context(), agencyID, targetID, req.URL, req.KeywordToFind, req.CheckIntervalMin)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrTargetNotFound):
@@ -185,12 +213,12 @@ func (h *TargetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		responseError(w, http.StatusBadRequest, errors.New("invalid target id"))
 		return
 	}
-	userID, err := middleware.GetUserIDFromContext(r.Context())
+	agencyID, err := middleware.GetUserIDFromContext(r.Context())
 	if err != nil {
 		responseError(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
-	err = h.uc.Delete(r.Context(), userID, targetID)
+	err = h.uc.Delete(r.Context(), agencyID, targetID)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrTargetNotFound):

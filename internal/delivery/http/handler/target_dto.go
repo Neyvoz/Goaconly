@@ -9,6 +9,7 @@ import (
 // Специально отделён от domain.Target, чтобы клиент API не был завязан
 // на внутреннее устройство доменной модели.
 type CreateTargetRequest struct {
+	ClientID         string `json:"client_id"`
 	URL              string `json:"url"`
 	KeywordToFind    string `json:"keyword"`
 	CheckIntervalMin int    `json:"interval_seconds"`

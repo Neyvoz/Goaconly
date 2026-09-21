@@ -20,7 +20,6 @@ type Target struct {
 	ID              int64
 	ClientID        uuid.UUID
 	CreatedByUserID uuid.UUID
-	UserID          uuid.UUID
 	URL             string
 	CheckInterval   CheckInterval // в минутах
 	KeywordToFind   string
